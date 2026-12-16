@@ -30,8 +30,6 @@ Demographic characteristics to investigate: Sex, Age, Race, Poverty, Work, and E
 
 Missing variables to investigate: House Hold Income, HeathGen, Depressed, Hard Drug Use, Marijuana Use, Number of Sexual Partners in Life, Alcohol Year, Sexual Orientation, Smoke Now.
 
-The goal with missing variables is to infer social stigma around survey response.
-
 Filter through the data set to include only are demographic variables and those we want to investigate for missinginess. Then, create two dummy variables:
 
 - "num_missing," a continuous variable which counts the number of missing variables of interest.
@@ -111,7 +109,7 @@ car::linearHypothesis(
 )
 ```
 
-The theta parameter from the Negative Binomial Regression is extremely small (theta = 1.7434). This is evidence of overdispersion in our model. The Negative Binomial's AIC score was smaller than that of the Poisson; the Negative Binomial, again, better fits our data. We conclude that the Negative Binomial better models our data, and thus it will be the Negative Binomial Model we interpret.
+The Negative Binomial's AIC score was smaller than that of the Poisson; the Negative Binomial better fits our dat, thus it will be the Negative Binomial Model we interpret.
 
 ## Interpreting num_missing:
 
@@ -267,4 +265,18 @@ College Grad vs.\ High School
 
 # Conclusions
 
+Among the 6,688 adults retained after excluding records with missing demographic predictors, 4,894 (about 73%) had at least one missing response among the nine variables of interest. The negative binomial model was preferred to the Poisson model by AIC and was used to examine the number of missing responses; logistic regression examined whether participants had any missing response.
+
+Age was positively associated with both outcomes: older participants had a higher expected count of missing responses and higher odds of having at least one missing response. Compared with White participants, the Black, Hispanic, Mexican, and Other race groups had higher estimated missing-response counts and higher odds of any missing response. Participants classified as not working also had higher missingness on both outcomes than participants who were working.
+
+Other associations were less consistent. Poverty was associated with a lower expected count of missing responses in the negative binomial model, but its association with having any missing response was not statistically significant. Education results also varied by outcome and category. The female–male contrasts were statistically significant in both models: females had higher estimated missingness than males, adjusting for the other included predictors.
+
+Overall, the models identify demographic differences in response completeness. The analysis is best interpreted as describing associations that could help guide further investigation into why responses are missing.
+
 # Limitations
+
+This analysis treats every NA in the selected variables as a missing response. Some values may instead reflect survey skip patterns, questions that were not applicable to a participant, or other design-related reasons. In particular, the analysis does not distinguish item nonresponse from questions a participant was never eligible or expected to answer. Therefore, the missing-response counts may not represent the number of questions a participant declined to answer.
+
+Participants with missing values in any demographic predictor were excluded before modeling. If those participants differ systematically from those retained, the results may be affected by selection bias and may not represent all adults in the dataset. The analysis is also limited to the dataset used here and may not generalize to other NHANES cycles or populations.
+
+Finally, the reported models do not account for NHANES’s complex survey design. As a result, estimates and standard errors may not represent population-level quantities, and the reported significance tests should be interpreted cautiously. A follow-up analysis should use survey-design methods and define the eligible denominator for each variable before counting its missingness.
