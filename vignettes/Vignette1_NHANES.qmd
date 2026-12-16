@@ -1,0 +1,270 @@
+---
+title: "Vignette1_NHANES"
+format: html
+---
+
+NHANES collects information through interviews, exams, and lab tests, but participants may not be able to complete every part. I’ll explore who has missing *eligible* measurements, and whether missingness is associated with demographic characteristics (via a poisson/negative binomial), and how NHANES’s survey weights may inflate missingness.
+
+```{r setup}
+library(NHANES)
+library(dplyr)
+library(tidyverse)
+
+data("NHANES")
+```
+
+# Data Exploration and Cleaning
+
+First, a macroscopic glance into missingness: the total number of NAs values per each column of the NHANES dataset. We will restrict our data to adults and investigate demographic characteristics with the least missingness.
+
+```{r}
+nhanes <- NHANES %>%
+  filter(Age >= 18)
+
+sort(colSums(is.na(nhanes)))
+
+summary(nhanes$Work)
+```
+
+Demographic characteristics to investigate: Sex, Age, Race, Poverty, Work, and Education.
+
+Missing variables to investigate: House Hold Income, HeathGen, Depressed, Hard Drug Use, Marijuana Use, Number of Sexual Partners in Life, Alcohol Year, Sexual Orientation, Smoke Now.
+
+The goal with missing variables is to infer social stigma around survey response.
+
+Filter through the data set to include only are demographic variables and those we want to investigate for missinginess. Then, create two dummy variables:
+
+- "num_missing," a continuous variable which counts the number of missing variables of interest.
+
+- "any_missing," a binary variable that is 0 where none are missing and 1 otherwise.
+
+```{r}
+nhanes <- nhanes %>%
+  select(ID, Sex, Age, Race1, Poverty, Work, Education, HHIncome, HealthGen, Depressed, HardDrugs, Marijuana, SexNumPartnLife, AlcoholYear, SexOrientation, SmokeNow)
+
+#drop where demographic info is NA
+nhanes <- nhanes %>%
+  drop_na(Sex, Age, Race1, Poverty, Work, Education)
+
+# each demographic catgory a factor (except for age)
+nhanes$Sex <- factor(nhanes$Sex)
+nhanes$Race1 <- factor(nhanes$Race1)
+nhanes$Work <- factor(nhanes$Work)
+nhanes$Education <- factor(nhanes$Education)
+
+# Adjust reference levels
+nhanes <- nhanes %>%
+  mutate(
+    Race1     = relevel(Race1, ref = "White"),
+    Education = relevel(Education, ref = "High School"),
+    Work      = relevel(Work, ref = "Working")
+  )
+
+#creating variables
+nhanes$num_missing <- rowSums(is.na(nhanes))
+nhanes$any_missing <- ifelse(nhanes$num_missing == 0, 0, 1)
+nhanes$any_missing <- factor(nhanes$any_missing)
+```
+
+# A quick look at our new variables
+
+```{r}
+hist(nhanes$num_missing)
+```
+
+Of 6,688 responses, about 4000 participants answered every question of interest. The distribution of our variable `num_missing` includes many 0s and 1s. The mean of our variable is `r mean(nhanes$num_missing)` with variance `r var(nhanes$num_missing)`. This may violate the equidispersion assumption for the Poisson distribution; we will investigate both a Poisson and Negative Binomial regression methods, select the best-performing, and test for significant differences among demographic groups and survey non-response.
+
+Our model will look like: `num_missing ~ Sex + Age + Race1 + Poverty + Work + Education`.
+
+```{r}
+table(nhanes$any_missing)
+```
+
+For our binary variable, 1,794 participants answered all 9 variables of interest, while 4,894 participants left at least one blank. We will use logistic regression model to test for significant differences among demographic groups and survey non-response.
+
+Our model will look like: `any_missing ~ Sex + Age + Race1 + Poverty + Work + Education`.
+
+# The Models and Interpretation:
+
+## Investigating num_missing
+
+```{r}
+library(MASS)
+
+#Poisson
+pois_mod <- glm(num_missing ~ Sex + Age + Race1 + Poverty + Work + Education -1 ,
+                family = poisson(link = "log"), data = nhanes)
+
+#Negative binomial regression (estimates dispersion parameter theta)
+nb_mod <- glm.nb(num_missing ~ Sex + Age + Race1 + Poverty + Work + Education -1 ,
+                 data = nhanes)
+summary(nb_mod)
+
+#Compare models (AIC & likelihood ratio test)
+AIC(pois_mod, nb_mod)
+
+#significance test for females vs males
+car::linearHypothesis(
+  nb_mod,
+  "Sexfemale - Sexmale = 0",
+  test = "Chisq"
+)
+```
+
+The theta parameter from the Negative Binomial Regression is extremely small (theta = 1.7434). This is evidence of overdispersion in our model. The Negative Binomial's AIC score was smaller than that of the Poisson; the Negative Binomial, again, better fits our data. We conclude that the Negative Binomial better models our data, and thus it will be the Negative Binomial Model we interpret.
+
+## Interpreting num_missing:
+
+### Continuous Variables:
+
+**Age**: Each additional year is associated with about a 1.9% increase in the expected missing-response count (exp(0.0191) ≈ 1.019; p < .001).
+
+**Poverty**: A one-unit increase is associated with about a 2.6% decrease in the expected missing-response count (exp(−0.0264) ≈ 0.974; p = .005).
+
+### Categorical Variables:
+
+\begin{table}[ht]
+\centering
+\caption{Selected predictors of the number of missing responses}
+\label{tab:missing-responses}
+\begin{tabularx}{\textwidth}{l r X}
+\toprule
+\textbf{Contrast} & \textbf{Estimate} & \textbf{Interpretation} \\
+\midrule
+Female vs.\ Male
+& 0.246
+& About 28\% more missing responses among females than males ($e^{0.246} \approx 1.28$; $p < .001$). \\
+
+Black vs.\ White
+& 0.278
+& About 32\% more missing responses among White participants than Black participants ($e^{0.278} \approx 1.32$; $p < .001$). \\
+
+Hispanic vs.\ White
+& 0.319
+& About 37\% more missing responses among White participants than Hispanic participants ($e^{0.319} \approx 1.38$; $p < .001$). \\
+
+Mexican vs.\ White
+& 0.198
+& About 22\% more missing responses among White participants ($e^{0.198} \approx 1.22$; $p < .001$). \\
+
+Other race vs.\ White
+& 0.266
+& About 30\% more missing responses among White participants ($e^{0.266} \approx 1.30$; $p < .001$). \\
+
+Looking vs.\ Working
+& $-0.138$
+& About 13\% fewer missing responses among Working participants ($e^{-0.138} \approx 0.87$); not statistically significant at the .05 level ($p = .066$). \\
+
+Not Working vs.\ Working
+& 0.257
+& About 29\% more missing responses among Working participants ($e^{0.257} \approx 1.29$; $p < .001$). \\
+
+8th Grade vs.\ High School
+& 0.333
+& About 40\% more missing responses among those with a High School Education ($e^{0.333} \approx 1.40$; $p < .001$). \\
+
+9--11th Grade vs.\ High School
+& $-0.007$
+& Essentially no estimated difference; not statistically significant ($p = .886$). \\
+
+Some College vs.\ High School
+& 0.012
+& Essentially no estimated difference; not statistically significant ($p = .749$). \\
+
+College Grad vs.\ High School
+& 0.092
+& About 10\% more missing responses among those with a High School Education ($e^{0.092} \approx 1.10$; $p = .021$). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+## Investigating any_missing
+
+The logistic model is the odds of having at least one missing response. We expect the findings to be simiar to that of the Negative Binomial, but by pooling the missing responses, may draw more insight since the most of the data in the `num_missing` category were 0s and 1s anyways.
+
+```{r}
+logit_mod <- glm(any_missing ~ Sex + Age + Race1 + Poverty + Work + Education -1,
+                 data = nhanes, family = "binomial")
+
+summary(logit_mod)
+
+#significance test for females vs males
+car::linearHypothesis(
+  logit_mod,
+  "Sexfemale - Sexmale = 0",
+  test = "Chisq"
+)
+```
+
+## Interpreting any_missing
+
+### Continuous Variables
+
+**Age**: Each additional year is associated with about 3.4% higher odds of any missing response (OR ≈ 1.03; p < .001).
+
+**Poverty**: A one-unit increase is associated with about 3.7% higher odds (OR ≈ 1.04), but this is not statistically significant at .05 (p = .082).
+
+### Categorical Variables
+
+\begin{table}[ht]
+\centering
+\caption{Logistic regression results for any missing response}
+\label{tab:any-missing}
+\begin{tabularx}{\textwidth}{l r X}
+\toprule
+\textbf{Contrast or predictor} & \textbf{Estimate} & \textbf{Interpretation} \\
+\midrule
+Female vs.\ Male
+& 0.417
+& About 52\% higher odds of any missing response among females than males
+  (OR $\approx 1.52$; $p < .001$). \\
+
+Black vs.\ White
+& 0.650
+& About 92\% higher odds of any missing response
+  (OR $\approx 1.91$; $p < .001$). \\
+
+Hispanic vs.\ White
+& 0.969
+& About 164\% higher odds (OR $\approx 2.64$; $p < .001$). \\
+
+Mexican vs.\ White
+& 0.903
+& About 147\% higher odds (OR $\approx 2.47$; $p < .001$). \\
+
+Other race vs.\ White
+& 0.582
+& About 79\% higher odds (OR $\approx 1.79$; $p < .001$). \\
+
+Looking vs.\ Working
+& $-0.164$
+& About 15\% lower odds (OR $\approx 0.85$); not statistically significant
+  ($p = .255$). \\
+
+Not Working vs.\ Working
+& 0.483
+& About 62\% higher odds (OR $\approx 1.62$; $p < .001$). \\
+
+8th Grade vs.\ High School
+& 0.172
+& About 19\% higher odds (OR $\approx 1.19$); not statistically significant
+  ($p = .274$). \\
+
+9--11th Grade vs.\ High School
+& $-0.411$
+& About 34\% lower odds (OR $\approx 0.66$; $p < .001$). \\
+
+Some College vs.\ High School
+& 0.260
+& About 30\% higher odds (OR $\approx 1.30$; $p = .001$). \\
+
+College Grad vs.\ High School
+& 0.759
+& About 114\% higher odds (OR $\approx 2.14$; $p < .001$). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+# Conclusions
+
+# Limitations
