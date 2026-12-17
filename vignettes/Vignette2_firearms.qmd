@@ -1,0 +1,409 @@
+---
+title: "Association between Changes in Firearm Mortality Rate and Firearm Regulation"
+format: html
+author: Malia Schomaker
+---
+
+# Introduction
+
+```{r setup}
+library(dplyr)
+library(tidyverse)
+library(ggplot2)
+library(tibble)
+library(fixest)
+
+data(cdcmurd, package="finalproject")
+data(gunleg, package="finalproject")
+
+## Data cleaning
+# Exclude DC and non-state aggregate rows for a 50-state analysis
+us_states <- state.abb
+
+mort <- cdcmurd %>%
+  transmute(
+    State = Location,
+    YEAR = readr::parse_integer(as.character(YEAR)),
+    Deaths = readr::parse_number(as.character(Deaths)),
+    Death.Rate = readr::parse_number(as.character(Death.Rate))
+  ) %>%
+  filter(State %in% us_states, !is.na(YEAR)) %>%
+  group_by(State, YEAR) %>%
+  summarise(
+    Deaths = sum(Deaths, na.rm = TRUE),
+    Death.Rate = mean(Death.Rate, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Confirm that there is one outcome row per state-year
+mort %>% count(State, YEAR) %>% filter(n > 1)
+
+# RAND change events: retain records with a classifiable effect and effective year
+law_events <- gunleg %>%
+  transmute(
+    State = `State.Postal.Abbreviation`,
+    Law.ID,
+    Law.Class = `Law.Class`,
+    Effect = stringr::str_to_title(stringr::str_trim(Effect)),
+    YEAR = readr::parse_integer(as.character(`Effective.Date.Year`)),
+    Type.of.Change = `Type.of.Change`,
+    Content
+  ) %>%
+  filter(
+    State %in% us_states,
+    !is.na(YEAR),
+    Effect %in% c("Restrictive", "Permissive")
+  ) %>%
+  mutate(
+    event_balance = case_when(
+      Effect == "Restrictive" ~  1,
+      Effect == "Permissive"  ~ -1
+    )
+  )
+
+# Check coding and event coverage before interpreting anything
+law_events %>% count(Effect, sort = TRUE) # Restrictive 1413, 432 Permissive
+law_events %>% count(State, Effect) %>% arrange(State, Effect)
+```
+
+The CDC mortality data were organized by state and year, and RAND law records were retained when they had a classifiable permissive or restrictive effect and an effective year. State abbreviations were used to align the two datasets. The event_balance variable codes restrictive events as +1 and permissive events as −1; it summarizes law-change events and should not be interpreted as a measure of a state’s overall policy environment.
+
+# EDA
+
+## CDC Firearm Mortality Rate
+
+```{r}
+# Numeric summaries
+cdcmurd %>%
+  summarise(
+    rows = n(),
+    locations = n_distinct(Location),
+    first_year = min(YEAR, na.rm = TRUE),
+    last_year = max(YEAR, na.rm = TRUE),
+    mean_rate = mean(Death.Rate, na.rm = TRUE),
+    median_rate = median(Death.Rate, na.rm = TRUE),
+    mean_deaths = mean(Deaths, na.rm = TRUE)
+  )
+
+# Summary by year
+cdcmurd %>%
+  group_by(YEAR) %>%
+  summarise(
+    locations = n_distinct(Location),
+    mean_rate = mean(Death.Rate, na.rm = TRUE),
+    median_rate = median(Death.Rate, na.rm = TRUE),
+    total_deaths = sum(Deaths, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+# Death rate over time, with a line for each location
+ggplot(cdcmurd, aes(x = YEAR, y = Death.Rate, group = Location)) +
+  geom_line(alpha = 0.35) +
+  labs(
+    title = "Death rate over time by location",
+    x = "Year",
+    y = "Death rate"
+  ) +
+  theme_minimal()
+
+# Faceted version can be easier to read when there are many locations
+ggplot(cdcmurd, aes(x = YEAR, y = Death.Rate)) +
+  geom_line() +
+  facet_wrap(~ Location, scales = "free_y") +
+  labs(
+    title = "Death rate over time by location",
+    x = "Year",
+    y = "Death rate"
+  ) +
+  theme_minimal()
+
+# Distribution of death rates
+ggplot(cdcmurd, aes(x = Death.Rate)) +
+  geom_histogram(bins = 30, color = "white") +
+  labs(title = "Distribution of death rates", x = "Death rate", y = "Count") +
+  theme_minimal()
+
+# Locations with the highest rates in the latest year in the data
+latest_year <- max(cdcmurd$YEAR, na.rm = TRUE)
+
+cdcmurd %>%
+  filter(YEAR == latest_year) %>%
+  arrange(desc(Death.Rate)) %>%
+  slice_head(n = 10)
+```
+
+These summaries describe the years, locations, supplied mortality rates, and death counts available in the CDC dataset. The plots show the rate’s distribution and how it varies over time across locations. The latest-year table identifies locations with the highest recorded rates in the final year available. The outcome should be labeled as homicide mortality only if the CDC source confirms that definition.
+
+## Gun Legislation Data
+
+```{r}
+
+# Summary of years and states represented
+gunleg %>%
+  summarise(
+    rows = n(),
+    laws = n_distinct(Law.ID),
+    states = n_distinct(State),
+    first_effective_year = min(Effective.Date.Year, na.rm = TRUE),
+    last_effective_year = max(Effective.Date.Year, na.rm = TRUE)
+  )
+
+# Number of records by effect
+gunleg %>%
+  count(Effect, sort = TRUE) %>%
+  ggplot(aes(x = fct_reorder(Effect, n), y = n)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Gun law records by effect", x = NULL, y = "Number of records") +
+  theme_minimal()
+
+# Number of records by law class
+gunleg %>%
+  count(`Law.Class`, sort = TRUE) %>%
+  ggplot(aes(x = fct_reorder(`Law.Class`, n), y = n)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Gun law records by class", x = NULL, y = "Number of records") +
+  theme_minimal()
+
+# Records by effective year
+gunleg %>%
+  filter(!is.na(Effective.Date.Year)) %>%
+  count(Effective.Date.Year, name = "n_laws") %>%
+  ggplot(aes(x = Effective.Date.Year, y = n_laws)) +
+  geom_col() +
+  labs(title = "Gun law records by effective year",
+       x = "Effective year", y = "Number of records") +
+  theme_minimal()
+
+# Records by state
+gunleg %>%
+  count(State, name = "n_laws") %>%
+  ggplot(aes(x = fct_reorder(State, n_laws), y = n_laws)) +
+  geom_col() +
+  coord_flip() +
+  labs(title = "Gun law records by state", x = NULL, y = "Number of records") +
+  theme_minimal()
+
+# Law records by state and effective year
+gunleg %>%
+  filter(!is.na(Effective.Date.Year)) %>%
+  count(State, Effective.Date.Year, name = "n_laws") %>%
+  ggplot(aes(x = Effective.Date.Year, y = n_laws)) +
+  geom_line() +
+  facet_wrap(~ State) +
+  labs(title = "Gun law records by state and effective year",
+       x = "Effective year", y = "Number of records") +
+  theme_minimal()
+
+```
+
+These summaries and plots describe the RAND records by their coded effect, law class, effective year, and state. They show when recorded changes occurred and how records are distributed across states. These are counts of RAND records, not counts of laws in force in each state-year.
+
+## Texas Snap Shot
+
+```{r}
+texas_events <- law_events %>%
+  filter(State == "TX") %>%
+  count(YEAR, Effect, name = "events")
+
+texas_mort <- mort %>%
+  filter(State == "TX")
+
+p_tx_laws <- ggplot(texas_events, aes(x = YEAR, y = events, fill = Effect)) +
+  geom_col() +
+  scale_fill_manual(values = c(
+    "Permissive" = "#D55E00",
+    "Restrictive" = "#0072B2"
+  )) +
+  labs(
+    title = "Texas: recorded RAND law-change events",
+    x = "Effective year",
+    y = "Number of records",
+    fill = "RAND effect"
+  ) +
+  theme_minimal()
+
+p_tx_mortality <- ggplot(texas_mort, aes(x = YEAR, y = Death.Rate)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Texas: mortality trend",
+    x = "Year",
+    y = "Rate as supplied in cdcmurd"
+  ) +
+  theme_minimal()
+
+p_tx_laws
+p_tx_mortality
+```
+
+This section compares Texas’s recorded permissive and restrictive law-change events with its mortality-rate trend. The panels use separate scales because event counts and mortality rates are different measures. They provide descriptive context; visual timing alone cannot establish that law changes caused mortality to rise or fall.
+
+## Trends Across States
+
+```{r}
+event_years <- range(c(mort$YEAR, law_events$YEAR), na.rm = TRUE)
+
+annual_events <- law_events %>%
+  count(State, YEAR, Effect, name = "events") %>%
+  pivot_wider(
+    names_from = Effect,
+    values_from = events,
+    values_fill = 0
+  ) %>%
+  mutate(
+    Restrictive = coalesce(Restrictive, 0L),
+    Permissive = coalesce(Permissive, 0L),
+    net_change = Restrictive - Permissive
+  )
+
+# State-year heatmap of recorded law-change balance
+ggplot(annual_events, aes(x = YEAR, y = State, fill = net_change)) +
+  geom_tile() +
+  scale_fill_gradient2(
+    low = "#D55E00", mid = "white", high = "#0072B2",
+    midpoint = 0
+  ) +
+  labs(
+    title = "Annual balance of recorded law-change events",
+    subtitle = "Positive = more restrictive events; negative = more permissive events",
+    x = "Effective year",
+    y = NULL,
+    fill = "Restrictive\nminus permissive"
+  ) +
+  theme_minimal()
+
+# Compare average state rates by year; this is an unweighted mean of state rates
+us_trend <- mort %>%
+  group_by(YEAR) %>%
+  summarise(
+    mean_state_rate = mean(Death.Rate, na.rm = TRUE),
+    median_state_rate = median(Death.Rate, na.rm = TRUE),
+    states_observed = n_distinct(State),
+    .groups = "drop"
+  )
+
+ggplot(us_trend, aes(x = YEAR, y = mean_state_rate)) +
+  geom_line() +
+  geom_point() +
+  labs(
+    title = "Average state mortality rate over time",
+    subtitle = "Unweighted average across states",
+    x = "Year",
+    y = "Mean state rate"
+  ) +
+  theme_minimal()
+```
+
+The heatmap displays the annual balance of recorded restrictive and permissive events for state-years with law-change records. Positive values indicate more restrictive than permissive records in that year; negative values indicate more permissive records. This balance is not a score of the laws currently in force. The line plot shows the unweighted mean of the available state rates by year, so each state contributes equally regardless of population.
+
+# Modeling Effect on mortality changes
+
+Annual restrictive and permissive event counts were joined to the state-year mortality data. The lagged variables represent event counts from the prior calendar year only if the panel has been completed to include every state-year before lag() is calculated. State-years with missing mortality rates or unavailable lagged values are omitted from the model.
+
+This first model asks whether restrictive-versus-permissive event balance in the previous year is associated with state-year death rates. It includes state and year fixed effects and a population offset. The model is conditional on having valid counts and population data; it is not a causal design.
+
+```{r}
+summary(mort$Death.Rate)
+mort %>%
+  summarise(
+    min_rate = min(Death.Rate, na.rm = TRUE),
+    max_rate = max(Death.Rate, na.rm = TRUE),
+    missing_rate = sum(is.na(Death.Rate))
+  )
+
+# Annual event counts by state.
+# These are counts of RAND records, not counts of laws currently in force.
+events_annual <- law_events %>%
+  mutate(Effect = str_to_title(str_trim(Effect))) %>%
+  filter(Effect %in% c("Restrictive", "Permissive")) %>%
+  group_by(State, YEAR) %>%
+  summarise(
+    restrictive_n = sum(Effect == "Restrictive"),
+    permissive_n  = sum(Effect == "Permissive"),
+    .groups = "drop"
+  )
+
+# Attach annual event counts to the observed mortality panel.
+# A missing event record is treated as no recorded event that year.
+model_years <- sort(unique(mort$YEAR))
+
+panel_rate <- expand_grid(
+  State = sort(unique(mort$State)),
+  YEAR = model_years
+) %>%
+  left_join(mort, by = c("State", "YEAR")) %>%
+  left_join(events_annual, by = c("State", "YEAR")) %>%
+  mutate(
+    restrictive_n = replace_na(restrictive_n, 0L),
+    permissive_n  = replace_na(permissive_n, 0L),
+    net_events = restrictive_n - permissive_n
+  ) %>%
+  arrange(State, YEAR) %>%
+  group_by(State) %>%
+  mutate(
+    restrictive_lag1 = lag(restrictive_n),
+    permissive_lag1 = lag(permissive_n),
+    net_events_lag1 = lag(net_events)
+  ) %>%
+  ungroup() %>%
+  filter(
+    !is.na(Death.Rate),
+    !is.na(restrictive_lag1),
+    !is.na(permissive_lag1)
+  )
+```
+
+## Compare event associations across all states
+
+The fixed-effects regression estimates associations between prior-year restrictive and permissive event counts and the supplied mortality rate. State fixed effects account for stable differences between states, while year fixed effects account for changes shared across states in a given year. Standard errors are clustered by state. The estimates are conditional associations, not causal effects.
+
+The net-event model uses one predictor: restrictive events minus permissive events in the prior year. A one-unit increase represents one additional restrictive event relative to permissive events, under the model’s equal-and-opposite coding. The estimate does not distinguish which specific laws changed or measure each state’s overall policy environment.
+
+```{r}
+# Separate restrictive and permissive events.
+# Coefficients are changes in the supplied rate units associated with
+# one additional event in the prior year, conditional on the other count.
+fit_separate <- feols(
+  Death.Rate ~ restrictive_lag1 + permissive_lag1 | State + YEAR,
+  data = panel_rate,
+  vcov = ~ State
+)
+
+summary(fit_separate)
+
+# Optional simpler contrast:
+# A one-unit increase means one more restrictive than permissive event
+# in the prior year.
+fit_net <- feols(
+  Death.Rate ~ net_events_lag1 | State + YEAR,
+  data = panel_rate,
+  vcov = ~ State
+)
+
+summary(fit_net)
+
+AIC(fit_separate, fit_net)
+```
+
+In the permissive vs restrictive model: 
+
+**restrictive_lag1 = -0.041**: One additional recorded restrictive event in the prior calendar year is associated with a 0.041-unit lower Death.Rate per 100,000 people, holding permissive events and the fixed effects constant. Its p-value is 0.426, so the estimate is not statistically distinguishable from zero in this model.
+
+**permissive_lag1 = -0.0037**: One additional recorded permissive event in the prior calendar year is associated with a 0.0037-unit lower Death.Rate per 100,000 people, conditional on the other terms. Its p-value is 0.967`; this estimate is also not statistically distinguishable from zero.
+
+In a state- and year-fixed-effects model with state-clustered standard errors, prior-year counts of restrictive and permissive RAND law-change events were not statistically associated with the supplied mortality rate. The estimated coefficients were small, and their confidence intervals included zero.
+
+In the net model:
+
+**net_events_lag1 = -0.0358**: A one-unit increase in that net balance is associated with a 0.036-unit lower Death.Rate per 100,000 people, holding the state and year fixed effects constant. Its p-value is 0.451`; this estimate is not statistically distinguishable from zero.
+
+# Conclusions
+
+In this exploratory analysis, the fixed-effects models did not find statistically clear associations between prior-year counts of restrictive and permissive RAND law-change events—or their net balance—and the supplied mortality rate. This is a finding about the event-count measures and model specification used here, not a definitive comparison of permissive and restrictive state policy regimes.
+
+# Limitations
+
+RAND’s Effect field classifies changes relative to a prior legal regime; annual event counts do not indicate which laws remained in force. The net measure also assumes restrictive and permissive events have equal-and-opposite values, although laws may differ substantially in scope and importance. The analysis is observational, so unmeasured state-specific changes, policy responses to violence, and other confounding factors may influence the association. The CDC outcome definition should be verified before describing it as homicide mortality. Finally, a non-significant association does not establish that there is no relationship.
+
