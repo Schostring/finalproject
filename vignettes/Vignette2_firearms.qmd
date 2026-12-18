@@ -63,7 +63,6 @@ law_events <- gunleg %>%
 
 # Check coding and event coverage before interpreting anything
 law_events %>% count(Effect, sort = TRUE) # Restrictive 1413, 432 Permissive
-law_events %>% count(State, Effect) %>% arrange(State, Effect)
 ```
 
 The CDC mortality data were organized by state and year, and RAND law records were retained when they had a classifiable permissive or restrictive effect and an effective year. State abbreviations were used to align the two datasets. The event_balance variable codes restrictive events as +1 and permissive events as −1; it summarizes law-change events and should not be interpreted as a measure of a state’s overall policy environment.
@@ -302,7 +301,7 @@ The heatmap displays the annual balance of recorded restrictive and permissive e
 
 Annual restrictive and permissive event counts were joined to the state-year mortality data. The lagged variables represent event counts from the prior calendar year only if the panel has been completed to include every state-year before lag() is calculated. State-years with missing mortality rates or unavailable lagged values are omitted from the model.
 
-This first model asks whether restrictive-versus-permissive event balance in the previous year is associated with state-year death rates. It includes state and year fixed effects and a population offset. The model is conditional on having valid counts and population data; it is not a causal design.
+This first model asks whether restrictive-versus-permissive event balance in the previous year is associated with state-year death rates. It includes state and year fixed effects and a population offset.
 
 ```{r}
 summary(mort$Death.Rate)
@@ -389,19 +388,19 @@ AIC(fit_separate, fit_net)
 
 In the permissive vs restrictive model: 
 
-**restrictive_lag1 = -0.041**: One additional recorded restrictive event in the prior calendar year is associated with a 0.041-unit lower Death.Rate per 100,000 people, holding permissive events and the fixed effects constant. Its p-value is 0.426, so the estimate is not statistically distinguishable from zero in this model.
+**restrictive_lag1 = -0.041**: One additional recorded restrictive event in the prior calendar year is associated with a 0.041-unit lower death rate per 100,000 people, holding permissive events and the fixed effects constant. Its p-value is 0.426, so the estimate is not statistically distinguishable from zero in this model.
 
-**permissive_lag1 = -0.0037**: One additional recorded permissive event in the prior calendar year is associated with a 0.0037-unit lower Death.Rate per 100,000 people, conditional on the other terms. Its p-value is 0.967`; this estimate is also not statistically distinguishable from zero.
+**permissive_lag1 = -0.0037**: One additional recorded permissive event in the prior calendar year is associated with a 0.0037-unit lower death rate per 100,000 people, conditional on the other terms. Its p-value is 0.967`; this estimate is also not statistically distinguishable from zero.
 
 In a state- and year-fixed-effects model with state-clustered standard errors, prior-year counts of restrictive and permissive RAND law-change events were not statistically associated with the supplied mortality rate. The estimated coefficients were small, and their confidence intervals included zero.
 
 In the net model:
 
-**net_events_lag1 = -0.0358**: A one-unit increase in that net balance is associated with a 0.036-unit lower Death.Rate per 100,000 people, holding the state and year fixed effects constant. Its p-value is 0.451`; this estimate is not statistically distinguishable from zero.
+**net_events_lag1 = -0.0358**: A one-unit increase in that net balance is associated with a 0.036-unit lower death rate per 100,000 people, holding the state and year fixed effects constant. Its p-value is 0.451`; this estimate is not statistically distinguishable from zero.
 
 # Conclusions
 
-In this exploratory analysis, the fixed-effects models did not find statistically clear associations between prior-year counts of restrictive and permissive RAND law-change events—or their net balance—and the supplied mortality rate. This is a finding about the event-count measures and model specification used here, not a definitive comparison of permissive and restrictive state policy regimes.
+In this exploratory analysis, the fixed-effects models did not find statistically clear associations between prior-year counts of restrictive and permissive RAND law-change events—or their net balance—and the supplied mortality rate. This is not a definitive comparison of permissive and restrictive state policy regimes.
 
 # Limitations
 

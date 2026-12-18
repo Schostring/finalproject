@@ -1,7 +1,10 @@
 ---
-title: "Vignette1_NHANES"
+title: "Who has missing measurements in NHANES?"
 format: html
+author: Malia Schomaker
 ---
+
+# Introduction
 
 NHANES collects information through interviews, exams, and lab tests, but participants may not be able to complete every part. I’ll explore who has missing *eligible* measurements, and whether missingness is associated with demographic characteristics (via a poisson/negative binomial), and how NHANES’s survey weights may inflate missingness.
 
@@ -9,6 +12,8 @@ NHANES collects information through interviews, exams, and lab tests, but partic
 library(NHANES)
 library(dplyr)
 library(tidyverse)
+library(ggplot2)
+library(tibble)
 
 data("NHANES")
 ```
@@ -22,8 +27,6 @@ nhanes <- NHANES %>%
   filter(Age >= 18)
 
 sort(colSums(is.na(nhanes)))
-
-summary(nhanes$Work)
 ```
 
 Demographic characteristics to investigate: Sex, Age, Race, Poverty, Work, and Education.
@@ -37,6 +40,11 @@ Filter through the data set to include only are demographic variables and those 
 - "any_missing," a binary variable that is 0 where none are missing and 1 otherwise.
 
 ```{r}
+vars_of_interest <- c(
+  "HHIncome", "HealthGen", "Depressed", "HardDrugs", "Marijuana",
+  "SexNumPartnLife", "AlcoholYear", "SexOrientation", "SmokeNow"
+)
+
 nhanes <- nhanes %>%
   select(ID, Sex, Age, Race1, Poverty, Work, Education, HHIncome, HealthGen, Depressed, HardDrugs, Marijuana, SexNumPartnLife, AlcoholYear, SexOrientation, SmokeNow)
 
@@ -67,7 +75,23 @@ nhanes$any_missing <- factor(nhanes$any_missing)
 # A quick look at our new variables
 
 ```{r}
-hist(nhanes$num_missing)
+missing_counts <- nhanes %>%
+  summarise(across(all_of(vars_of_interest), ~ sum(is.na(.x)))) %>%
+  pivot_longer(
+    cols = everything(),
+    names_to = "variable",
+    values_to = "n_missing"
+  )
+
+ggplot(missing_counts, aes(x = reorder(variable, n_missing), y = n_missing)) +
+  geom_col() +
+  labs(
+    x = "Variable of interest",
+    y = "Number missing",
+    title = "Missing responses for variables of interest"
+  ) +
+  theme_minimal() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 
 Of 6,688 responses, about 4000 participants answered every question of interest. The distribution of our variable `num_missing` includes many 0s and 1s. The mean of our variable is `r mean(nhanes$num_missing)` with variance `r var(nhanes$num_missing)`. This may violate the equidispersion assumption for the Poisson distribution; we will investigate both a Poisson and Negative Binomial regression methods, select the best-performing, and test for significant differences among demographic groups and survey non-response.
@@ -121,60 +145,19 @@ The Negative Binomial's AIC score was smaller than that of the Poisson; the Nega
 
 ### Categorical Variables:
 
-\begin{table}[ht]
-\centering
-\caption{Selected predictors of the number of missing responses}
-\label{tab:missing-responses}
-\begin{tabularx}{\textwidth}{l r X}
-\toprule
-\textbf{Contrast} & \textbf{Estimate} & \textbf{Interpretation} \\
-\midrule
-Female vs.\ Male
-& 0.246
-& About 28\% more missing responses among females than males ($e^{0.246} \approx 1.28$; $p < .001$). \\
-
-Black vs.\ White
-& 0.278
-& About 32\% more missing responses among White participants than Black participants ($e^{0.278} \approx 1.32$; $p < .001$). \\
-
-Hispanic vs.\ White
-& 0.319
-& About 37\% more missing responses among White participants than Hispanic participants ($e^{0.319} \approx 1.38$; $p < .001$). \\
-
-Mexican vs.\ White
-& 0.198
-& About 22\% more missing responses among White participants ($e^{0.198} \approx 1.22$; $p < .001$). \\
-
-Other race vs.\ White
-& 0.266
-& About 30\% more missing responses among White participants ($e^{0.266} \approx 1.30$; $p < .001$). \\
-
-Looking vs.\ Working
-& $-0.138$
-& About 13\% fewer missing responses among Working participants ($e^{-0.138} \approx 0.87$); not statistically significant at the .05 level ($p = .066$). \\
-
-Not Working vs.\ Working
-& 0.257
-& About 29\% more missing responses among Working participants ($e^{0.257} \approx 1.29$; $p < .001$). \\
-
-8th Grade vs.\ High School
-& 0.333
-& About 40\% more missing responses among those with a High School Education ($e^{0.333} \approx 1.40$; $p < .001$). \\
-
-9--11th Grade vs.\ High School
-& $-0.007$
-& Essentially no estimated difference; not statistically significant ($p = .886$). \\
-
-Some College vs.\ High School
-& 0.012
-& Essentially no estimated difference; not statistically significant ($p = .749$). \\
-
-College Grad vs.\ High School
-& 0.092
-& About 10\% more missing responses among those with a High School Education ($e^{0.092} \approx 1.10$; $p = .021$). \\
-\bottomrule
-\end{tabularx}
-\end{table}
+| Contrast | Estimate | Interpretation |
+|---|---:|---|
+| Female vs. male | 0.246 | Females have an estimated 28% higher expected missing-response count than males (rate ratio ≈ 1.28; *p* < 0.001). |
+| Black vs. White | 0.278 | Black participants have an estimated 32% higher expected count than White participants (rate ratio ≈ 1.32; *p* < 0.001). |
+| Hispanic vs. White | 0.319 | Hispanic participants have an estimated 38% higher expected count than White participants (rate ratio ≈ 1.38; *p* < 0.001). |
+| Mexican vs. White | 0.198 | Mexican participants have an estimated 22% higher expected count than White participants (rate ratio ≈ 1.22; *p* < 0.001). |
+| Other race vs. White | 0.266 | Participants in the Other race category have an estimated 30% higher expected count than White participants (rate ratio ≈ 1.30; *p* < 0.001). |
+| Looking vs. working | -0.138 | Participants classified as Looking have an estimated 13% lower expected count than Working participants (rate ratio ≈ 0.87); this is not statistically significant (*p* = 0.066). |
+| Not working vs. working | 0.257 | Participants classified as Not Working have an estimated 29% higher expected count than Working participants (rate ratio ≈ 1.29; *p* < 0.001). |
+| 8th Grade vs. High School | 0.333 | Participants with an 8th Grade education have an estimated 40% higher expected count than those with a High School education (rate ratio ≈ 1.40; *p* < 0.001). |
+| 9–11th Grade vs. High School | -0.007 | The estimated difference is negligible and not statistically significant (*p* = 0.886). |
+| Some College vs. High School | 0.012 | The estimated difference is negligible and not statistically significant (*p* = 0.749). |
+| College Grad vs. High School | 0.092 | College graduates have an estimated 10% higher expected count than participants with a High School education (rate ratio ≈ 1.10; *p* = 0.021). |
 
 ## Investigating any_missing
 
@@ -204,64 +187,19 @@ car::linearHypothesis(
 
 ### Categorical Variables
 
-\begin{table}[ht]
-\centering
-\caption{Logistic regression results for any missing response}
-\label{tab:any-missing}
-\begin{tabularx}{\textwidth}{l r X}
-\toprule
-\textbf{Contrast or predictor} & \textbf{Estimate} & \textbf{Interpretation} \\
-\midrule
-Female vs.\ Male
-& 0.417
-& About 52\% higher odds of any missing response among females than males
-  (OR $\approx 1.52$; $p < .001$). \\
-
-Black vs.\ White
-& 0.650
-& About 92\% higher odds of any missing response
-  (OR $\approx 1.91$; $p < .001$). \\
-
-Hispanic vs.\ White
-& 0.969
-& About 164\% higher odds (OR $\approx 2.64$; $p < .001$). \\
-
-Mexican vs.\ White
-& 0.903
-& About 147\% higher odds (OR $\approx 2.47$; $p < .001$). \\
-
-Other race vs.\ White
-& 0.582
-& About 79\% higher odds (OR $\approx 1.79$; $p < .001$). \\
-
-Looking vs.\ Working
-& $-0.164$
-& About 15\% lower odds (OR $\approx 0.85$); not statistically significant
-  ($p = .255$). \\
-
-Not Working vs.\ Working
-& 0.483
-& About 62\% higher odds (OR $\approx 1.62$; $p < .001$). \\
-
-8th Grade vs.\ High School
-& 0.172
-& About 19\% higher odds (OR $\approx 1.19$); not statistically significant
-  ($p = .274$). \\
-
-9--11th Grade vs.\ High School
-& $-0.411$
-& About 34\% lower odds (OR $\approx 0.66$; $p < .001$). \\
-
-Some College vs.\ High School
-& 0.260
-& About 30\% higher odds (OR $\approx 1.30$; $p = .001$). \\
-
-College Grad vs.\ High School
-& 0.759
-& About 114\% higher odds (OR $\approx 2.14$; $p < .001$). \\
-\bottomrule
-\end{tabularx}
-\end{table}
+| Contrast or predictor | Estimate | Interpretation |
+|---|---:|---|
+| Female vs. male | 0.417 | Females have about 52% higher odds of any missing response than males (OR ≈ 1.52; *p* < 0.001). |
+| Black vs. White | 0.650 | Black participants have about 92% higher odds than White participants (OR ≈ 1.91; *p* < 0.001). |
+| Hispanic vs. White | 0.969 | Hispanic participants have about 164% higher odds than White participants (OR ≈ 2.64; *p* < 0.001). |
+| Mexican vs. White | 0.903 | Mexican participants have about 147% higher odds than White participants (OR ≈ 2.47; *p* < 0.001). |
+| Other race vs. White | 0.582 | Participants in the Other race category have about 79% higher odds than White participants (OR ≈ 1.79; *p* < 0.001). |
+| Looking vs. Working | -0.164 | Participants classified as Looking have about 15% lower odds than Working participants (OR ≈ 0.85); this is not statistically significant (*p* = 0.255). |
+| Not Working vs. Working | 0.483 | Participants classified as Not Working have about 62% higher odds than Working participants (OR ≈ 1.62; *p* < 0.001). |
+| 8th Grade vs. High School | 0.172 | Participants with an 8th Grade education have about 19% higher odds than those with a High School education (OR ≈ 1.19); this is not statistically significant (*p* = 0.274). |
+| 9–11th Grade vs. High School | -0.411 | Participants with a 9–11th Grade education have about 34% lower odds than those with a High School education (OR ≈ 0.66; *p* < 0.001). |
+| Some College vs. High School | 0.260 | Participants with Some College have about 30% higher odds than those with a High School education (OR ≈ 1.30; *p* = 0.001). |
+| College Grad vs. High School | 0.759 | College graduates have about 114% higher odds than participants with a High School education (OR ≈ 2.14; *p* < 0.001). |
 
 # Conclusions
 
