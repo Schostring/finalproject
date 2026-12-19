@@ -1,14 +1,7 @@
-data---
-title: "proposal"
-format: html
----
-
-```yaml
 ---
 title: "Project Proposal"
 format: html
 ---
-```
 
 # Vignette 1: Who has missing measurements in NHANES?
 
